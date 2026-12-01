@@ -14,7 +14,8 @@ wheels/
 .env.*
 !.env.example
 
-# Editors / OS
+# Editors / OS / tooling
 .vscode/
 .idea/
+.claude/
 Thumbs.db
