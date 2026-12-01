@@ -36,3 +36,17 @@ class ApiTimeoutError(LlmLabError):
 
 class NetworkError(LlmLabError):
     """Could not reach the API at all - DNS, connection refused, offline."""
+
+
+class OrderParseError(LlmLabError):
+    """The model's reply did not match the format the system prompt asked for.
+
+    This is the most common failure in real LLM systems and the reason
+    structured output exists. The call succeeded, the model was confident, and
+    the text is still unusable.
+    """
+
+    def __init__(self, reason: str, raw: str) -> None:
+        self.reason = reason
+        self.raw = raw
+        super().__init__(f"{reason}\n--- model returned ---\n{raw}")

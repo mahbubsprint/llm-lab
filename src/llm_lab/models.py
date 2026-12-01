@@ -11,6 +11,7 @@ of the same declarations.
 """
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal, TypedDict
 
 # The only two speakers the API accepts. A plain `str` here would let a typo
@@ -56,6 +57,28 @@ class Answer:
 
     text: str
     usage: Usage
+
+
+@dataclass(frozen=True)
+class Order:
+    """An order extracted from messy text.
+
+    Every field is optional, because the system prompt tells the model to write
+    "unknown" rather than guess. `None` here means "the text did not say" - a
+    different thing from an empty string, and the distinction matters to whoever
+    consumes this.
+
+    `total` is a float and `date` is a real date. The model returns strings for
+    both; converting them here means a caller can do arithmetic and comparisons
+    without parsing anything.
+    """
+
+    customer: str | None
+    items: str | None
+    total: float | None
+    currency: str | None
+    date: date | None
+    city: str | None
 
 
 @dataclass(frozen=True)
