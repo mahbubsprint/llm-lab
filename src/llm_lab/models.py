@@ -1,10 +1,35 @@
 """Data shapes passed between modules.
 
-Plain dataclasses for now. In Lesson 3 these become Pydantic models, which add
-validation on top of the same idea.
+Two different kinds of shape live here, and the difference matters:
+
+- `TypedDict` for JSON going to or coming from the API. At runtime these are
+  plain dicts, so they drop straight into a request body.
+- `dataclass` for objects our own code passes around.
+
+In Lesson 3 the dataclasses become Pydantic models, which add validation on top
+of the same declarations.
 """
 
 from dataclasses import dataclass
+from typing import Literal, TypedDict
+
+# The only two speakers the API accepts. A plain `str` here would let a typo
+# like "assistant" through to the request, where it becomes a 400 you debug at
+# runtime instead of an error you see while typing.
+Role = Literal["user", "model"]
+
+
+class Part(TypedDict):
+    """One piece of content inside a turn. Text only, for now."""
+
+    text: str
+
+
+class Turn(TypedDict):
+    """One message in a conversation, in the shape the API expects."""
+
+    role: Role
+    parts: list[Part]
 
 
 @dataclass(frozen=True)
@@ -31,12 +56,6 @@ class Answer:
 
     text: str
     usage: Usage
-
-
-# One entry in a conversation: {"role": "user"|"model", "parts": [{"text": ...}]}
-# This is the shape the Gemini API expects, kept as plain dicts so it can go
-# straight into the request body.
-Turn = dict[str, object]
 
 
 @dataclass(frozen=True)

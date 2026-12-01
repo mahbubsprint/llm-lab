@@ -74,7 +74,14 @@ def _post(body: dict[str, Any]) -> dict[str, Any]:
     if response.status_code != 200:
         raise ApiResponseError(response.status_code, _error_detail(response))
 
-    return response.json()
+    # httpx types .json() as Any, because it cannot know what a server sent.
+    # Narrow it here, at the boundary, so Any does not leak into the package.
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise UnexpectedResponseShapeError(
+            f"Expected a JSON object, got {type(payload).__name__}"
+        )
+    return payload
 
 
 def _parse(payload: dict[str, Any]) -> Answer:
@@ -84,7 +91,7 @@ def _parse(payload: dict[str, Any]) -> Answer:
     no `candidates` at all, so every lookup here is inside the try.
     """
     try:
-        text = payload["candidates"][0]["content"]["parts"][0]["text"]
+        raw_text = payload["candidates"][0]["content"]["parts"][0]["text"]
         metadata = payload["usageMetadata"]
     except (KeyError, IndexError, TypeError) as exc:
         raise UnexpectedResponseShapeError(
@@ -92,16 +99,43 @@ def _parse(payload: dict[str, Any]) -> Answer:
             f"Top-level keys: {sorted(payload)}"
         ) from exc
 
+    # Everything above came out of an Any, so nothing is guaranteed yet. Check
+    # the types we actually depend on before building our own objects from them.
+    if not isinstance(raw_text, str):
+        raise UnexpectedResponseShapeError(
+            f"Expected the reply text to be a string, got {type(raw_text).__name__}"
+        )
+    if not isinstance(metadata, dict):
+        raise UnexpectedResponseShapeError(
+            f"Expected usageMetadata to be an object, got {type(metadata).__name__}"
+        )
+
     usage = Usage(
-        input_tokens=metadata.get("promptTokenCount", 0),
+        input_tokens=_count(metadata, "promptTokenCount"),
         # Thinking tokens are billed as output but counted separately.
         output_tokens=(
-            metadata.get("candidatesTokenCount", 0)
-            + metadata.get("thoughtsTokenCount", 0)
+            _count(metadata, "candidatesTokenCount")
+            + _count(metadata, "thoughtsTokenCount")
         ),
-        model_version=payload.get("modelVersion", "unknown"),
+        model_version=_text(payload, "modelVersion", default="unknown"),
     )
-    return Answer(text=text, usage=usage)
+    return Answer(text=raw_text, usage=usage)
+
+
+def _count(metadata: dict[str, Any], key: str) -> int:
+    """Read a token count, treating anything that is not an int as absent.
+
+    A missing count is 0. A count that arrives as a string or null is a shape we
+    do not understand, and guessing a number would quietly corrupt the cost
+    figure - so it is also 0, and the total will look obviously wrong.
+    """
+    value = metadata.get(key, 0)
+    return value if isinstance(value, int) else 0
+
+
+def _text(payload: dict[str, Any], key: str, *, default: str) -> str:
+    value = payload.get(key, default)
+    return value if isinstance(value, str) else default
 
 
 def ask(
@@ -144,6 +178,7 @@ def chat(
 def _error_detail(response: httpx.Response) -> str:
     """Google puts a useful message in the error body. Use it if it is there."""
     try:
-        return response.json()["error"]["message"]
+        message = response.json()["error"]["message"]
     except Exception:
         return response.text[:200]
+    return message if isinstance(message, str) else response.text[:200]

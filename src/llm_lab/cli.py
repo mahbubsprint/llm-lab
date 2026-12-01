@@ -19,7 +19,7 @@ MESSY_ORDER = (
 
 def _texts(history: list[Turn]) -> list[str]:
     """Flatten a history to its message texts, for inspection."""
-    return [part["text"] for turn in history for part in turn["parts"]]  # type: ignore[index]
+    return [part["text"] for turn in history for part in turn["parts"]]
 
 
 def demo_extract() -> None:
