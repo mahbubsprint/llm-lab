@@ -42,7 +42,11 @@ def _build_body(
     The model weights it differently, and it keeps instructions separate from
     untrusted user input.
     """
-    body: dict[str, Any] = {"contents": contents}
+    # list(contents) snapshots the conversation. Without the copy the body holds
+    # a reference to the caller's list, and chat() appending the model's reply
+    # afterwards would retroactively change a body that was already sent - which
+    # breaks any retry or log that holds on to it.
+    body: dict[str, Any] = {"contents": list(contents)}
     if temperature is not None:
         body["generationConfig"] = {"temperature": temperature}
     if system is not None:
