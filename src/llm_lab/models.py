@@ -31,3 +31,21 @@ class Answer:
 
     text: str
     usage: Usage
+
+
+# One entry in a conversation: {"role": "user"|"model", "parts": [{"text": ...}]}
+# This is the shape the Gemini API expects, kept as plain dicts so it can go
+# straight into the request body.
+Turn = dict[str, object]
+
+
+@dataclass(frozen=True)
+class ChatResult:
+    """The answer, plus the conversation to pass into the next call.
+
+    `history` is a NEW list every time. It is never the list you passed in, so
+    one conversation can never leak into another.
+    """
+
+    answer: Answer
+    history: list[Turn]
