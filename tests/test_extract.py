@@ -98,17 +98,30 @@ def test_a_repeated_field_is_a_failure() -> None:
 
 
 def test_a_non_numeric_total_is_a_failure() -> None:
-    with pytest.raises(OrderParseError, match="total is not a number"):
+    # Not silently None. "thirty four pounds" is a model that misread the task,
+    # and swallowing it would put a null in a financial field.
+    with pytest.raises(OrderParseError, match="total"):
         parse_order(GOOD.replace("total: 34.97", "total: thirty four pounds"))
 
 
+def test_a_nonsense_total_is_a_failure_not_a_none() -> None:
+    with pytest.raises(OrderParseError, match="total"):
+        parse_order(GOOD.replace("total: 34.97", "total: lots"))
+
+
+def test_a_negative_total_is_a_failure() -> None:
+    # gt=0 in the field declaration, not a hand-written check.
+    with pytest.raises(OrderParseError, match="total"):
+        parse_order(GOOD.replace("total: 34.97", "total: -5"))
+
+
 def test_a_currency_name_instead_of_a_code_is_a_failure() -> None:
-    with pytest.raises(OrderParseError, match="3-letter code"):
+    with pytest.raises(OrderParseError, match="currency"):
         parse_order(GOOD.replace("currency: GBP", "currency: pounds"))
 
 
 def test_a_wrongly_formatted_date_is_a_failure() -> None:
-    with pytest.raises(OrderParseError, match="YYYY-MM-DD"):
+    with pytest.raises(OrderParseError, match="date"):
         parse_order(GOOD.replace("date: 2026-11-28", "date: 28 November 2026"))
 
 

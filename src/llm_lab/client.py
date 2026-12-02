@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from . import config
+from .context import sliding_window
 from .errors import (
     ApiResponseError,
     ApiTimeoutError,
@@ -31,6 +32,7 @@ def _build_body(
     contents: list[Turn],
     temperature: float | None,
     system: str | None = None,
+    schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the request body.
 
@@ -47,8 +49,20 @@ def _build_body(
     # afterwards would retroactively change a body that was already sent - which
     # breaks any retry or log that holds on to it.
     body: dict[str, Any] = {"contents": list(contents)}
+
+    generation: dict[str, Any] = {}
     if temperature is not None:
-        body["generationConfig"] = {"temperature": temperature}
+        generation["temperature"] = temperature
+    if schema is not None:
+        # This is the difference between asking and constraining. With a schema
+        # the decoder is restricted at each step to tokens that keep the output
+        # valid, so a reply missing a required field is not something the model
+        # can produce - rather than something we detect afterwards.
+        generation["responseMimeType"] = "application/json"
+        generation["responseJsonSchema"] = schema
+    if generation:
+        body["generationConfig"] = generation
+
     if system is not None:
         body["systemInstruction"] = {"parts": [{"text": system}]}
     return body
@@ -142,9 +156,14 @@ def ask(
     prompt: str,
     temperature: float | None = None,
     system: str | None = None,
+    schema: dict[str, Any] | None = None,
 ) -> Answer:
-    """Send one prompt with no history. Return the answer and what it cost."""
-    body = _build_body([_user_turn(prompt)], temperature, system)
+    """Send one prompt with no history. Return the answer and what it cost.
+
+    Pass `schema` (a JSON schema, normally from `SomeModel.model_json_schema()`)
+    to constrain the reply to that shape.
+    """
+    body = _build_body([_user_turn(prompt)], temperature, system, schema)
     return _parse(_post(body))
 
 
@@ -153,6 +172,7 @@ def chat(
     history: list[Turn] | None = None,
     temperature: float | None = None,
     system: str | None = None,
+    budget_tokens: int | None = None,
 ) -> ChatResult:
     """Send a message in the context of a conversation.
 
@@ -169,7 +189,13 @@ def chat(
     turns: list[Turn] = list(history) if history is not None else []
     turns.append(_user_turn(message))
 
-    answer = _parse(_post(_build_body(turns, temperature, system)))
+    # What we SEND may be shorter than what we KEEP. The budget trims the
+    # request; the returned history is still complete, so the caller decides
+    # whether to keep the full record. Trimming the stored history instead
+    # would make the forgetting permanent and unrecoverable.
+    to_send = sliding_window(turns, budget_tokens) if budget_tokens else turns
+
+    answer = _parse(_post(_build_body(to_send, temperature, system)))
 
     turns.append(_model_turn(answer.text))
     return ChatResult(answer=answer, history=turns)

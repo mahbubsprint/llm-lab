@@ -1,56 +1,51 @@
-"""Turn messy order text into a typed Order.
+"""Two ways to get an Order out of messy text.
 
-This is hand-written validation, on purpose. Lesson 3 replaces nearly all of it
-with a Pydantic model, and the trade is only obvious once you have seen how much
-code it takes to do properly - and how many ways the model can still break it.
+`extract_order_text` asks the model for six lines and parses them. It is the
+original approach, kept as the control group for the comparison in the README.
 
-Everything below exists because the model returns a string and we need an
-object. Nothing guarantees that string has the shape the prompt asked for.
+`extract_order_structured` hands the API a JSON schema generated from the Order
+model, so the reply cannot have the wrong shape.
+
+The difference between them is the whole point of Lesson 3: one checks after the
+fact, the other constrains up front.
 """
 
-import re
-from datetime import date, datetime
+from pydantic import ValidationError
 
 from .client import ask
 from .errors import OrderParseError
 from .models import Answer, Order
-from .prompts import EXTRACT_ORDER
+from .prompts import EXTRACT_ORDER_JSON, EXTRACT_ORDER_TEXT
 
 FIELDS = ("customer", "items", "total", "currency", "date", "city")
 
-# "unknown" is what the system prompt tells the model to write for a missing
-# field. Models being models, they also write these.
-MISSING = {"unknown", "n/a", "na", "none", "null", "-", ""}
 
-CURRENCY = re.compile(r"^[A-Z]{3}$")
+# --- path A: ask for a text format, then parse it --------------------------
 
 
-def extract_order(text: str) -> tuple[Order, Answer]:
-    """Send messy text to the model and return a typed Order.
-
-    temperature=0 because there is one correct answer here. Variation is pure
-    loss on an extraction task.
-    """
-    answer = ask(text, temperature=0, system=EXTRACT_ORDER)
+def extract_order_text(text: str, temperature: float | None = 0) -> tuple[Order, Answer]:
+    """Ask for six lines of `field: value`, then parse them."""
+    answer = ask(text, temperature=temperature, system=EXTRACT_ORDER_TEXT)
     return parse_order(answer.text), answer
 
 
 def parse_order(text: str) -> Order:
-    """Parse the model's six lines into an Order, or say exactly what went wrong."""
+    """Parse six `field: value` lines into an Order.
+
+    Only the line-splitting is done here now. Converting "34.97" to a float and
+    "2026-11-28" to a date used to be three hand-written functions; they are
+    gone, because the Order model does it on construction.
+    """
     fields = _split_fields(text)
 
     missing = [name for name in FIELDS if name not in fields]
     if missing:
         raise OrderParseError(f"Missing field(s): {', '.join(missing)}", text)
 
-    return Order(
-        customer=_clean(fields["customer"]),
-        items=_clean(fields["items"]),
-        total=_parse_total(fields["total"], text),
-        currency=_parse_currency(fields["currency"], text),
-        date=_parse_date(fields["date"], text),
-        city=_clean(fields["city"]),
-    )
+    try:
+        return Order.model_validate(fields)
+    except ValidationError as exc:
+        raise OrderParseError(_first_problem(exc), text) from exc
 
 
 def _split_fields(text: str) -> dict[str, str]:
@@ -62,8 +57,8 @@ def _split_fields(text: str) -> dict[str, str]:
     """
     fields: dict[str, str] = {}
 
-    for line in text.strip().splitlines():
-        line = line.strip()
+    for raw_line in text.strip().splitlines():
+        line = raw_line.strip()
         if not line:
             continue
         if ":" not in line:
@@ -81,42 +76,33 @@ def _split_fields(text: str) -> dict[str, str]:
     return fields
 
 
-def _clean(value: str) -> str | None:
-    """None means the text did not say. Different from an empty string."""
-    return None if value.strip().lower() in MISSING else value.strip()
+# --- path B: hand the API a schema and let it constrain the model ----------
 
 
-def _parse_total(value: str, raw: str) -> float | None:
-    cleaned = _clean(value)
-    if cleaned is None:
-        return None
+def extract_order_structured(
+    text: str, temperature: float | None = 0
+) -> tuple[Order, Answer]:
+    """Constrain the reply to the Order schema, then read it as JSON.
 
-    # The prompt says digits only. The model sends "£34.97" and "34.97 GBP"
-    # often enough that stripping is worth it.
-    stripped = re.sub(r"[^\d.]", "", cleaned)
+    No line parsing, no field checking, no type conversion. The schema does the
+    first two and Pydantic does the third.
+    """
+    answer = ask(
+        text,
+        temperature=temperature,
+        system=EXTRACT_ORDER_JSON,
+        schema=Order.model_json_schema(),
+    )
     try:
-        return float(stripped)
-    except ValueError as exc:
-        raise OrderParseError(f"total is not a number: {value!r}", raw) from exc
+        return Order.model_validate_json(answer.text), answer
+    except ValidationError as exc:
+        # Reaching here means the API returned JSON that did not match a schema
+        # it was given. Worth knowing about rather than silently retrying.
+        raise OrderParseError(_first_problem(exc), answer.text) from exc
 
 
-def _parse_currency(value: str, raw: str) -> str | None:
-    cleaned = _clean(value)
-    if cleaned is None:
-        return None
-
-    code = cleaned.upper()
-    if not CURRENCY.match(code):
-        raise OrderParseError(f"currency is not a 3-letter code: {value!r}", raw)
-    return code
-
-
-def _parse_date(value: str, raw: str) -> date | None:
-    cleaned = _clean(value)
-    if cleaned is None:
-        return None
-
-    try:
-        return datetime.strptime(cleaned, "%Y-%m-%d").date()
-    except ValueError as exc:
-        raise OrderParseError(f"date is not YYYY-MM-DD: {value!r}", raw) from exc
+def _first_problem(exc: ValidationError) -> str:
+    """Turn Pydantic's structured errors into one readable line."""
+    first = exc.errors()[0]
+    where = ".".join(str(part) for part in first["loc"]) or "<root>"
+    return f"{where}: {first['msg']}"

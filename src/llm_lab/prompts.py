@@ -11,7 +11,7 @@ model - wasted tokens, and measurably worse output on some models.
 
 import textwrap
 
-EXTRACT_ORDER = textwrap.dedent(
+EXTRACT_ORDER_TEXT = textwrap.dedent(
     """
     You extract order details from messy customer text.
 
@@ -26,5 +26,17 @@ EXTRACT_ORDER = textwrap.dedent(
     - currency is a three-letter code (GBP, USD, EUR).
     - date is YYYY-MM-DD.
     - Output nothing except the six lines. No preamble, no explanation.
+    """
+).strip()
+
+
+# The same task, minus every instruction about format. The schema carries all of
+# that now. Google's docs are explicit that repeating a schema in the prompt
+# makes output worse, and it is wasted input tokens on every call.
+EXTRACT_ORDER_JSON = textwrap.dedent(
+    """
+    You extract order details from messy customer text.
+
+    Use null for any field the text does not mention. Never guess.
     """
 ).strip()
